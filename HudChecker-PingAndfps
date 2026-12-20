@@ -1,6 +1,6 @@
 --!strict
--- FpsHud v2. Place in StarterPlayer > StarterPlayerScripts as a LocalScript.
--- Top-right glass card: game icon + name, live lobby count + numbered player list,
+-- FpsHud v3. Place in StarterPlayer > StarterPlayerScripts as a LocalScript.
+-- Top-right glass card: game icon + name, live lobby count + player list (face, display name, @username),
 -- client FPS with rolling graph, and ping. A tab on the left edge slides the card away.
 
 local Players = game:GetService("Players")
@@ -12,21 +12,22 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local localPlayer = Players.LocalPlayer
 
 local CONFIG = {
-	UpdateInterval = 0.25, -- seconds between FPS / ping refreshes
-	ToggleKey = Enum.KeyCode.F3, -- same as the hide tab
-	GoodFps = 55, -- at or above: mint
-	OkFps = 30, -- at or above: amber, below: rose
-	GoodPing = 80, -- ms, at or below: mint
-	OkPing = 150, -- ms, at or below: amber, above: rose
-	HistoryLength = 32, -- graph bars
-	GraphMinCeilingFps = 60, -- graph never scales below this
+	UpdateInterval = 0.25,
+	ToggleKey = Enum.KeyCode.F3,
+	GoodFps = 55,
+	OkFps = 30,
+	GoodPing = 80,
+	OkPing = 150,
+	HistoryLength = 32,
+	GraphMinCeilingFps = 60,
 	Margin = 14,
 	PanelWidth = 236,
-	CollapsedHeight = 146, -- card height with the player list closed
-	ListHeight = 100, -- extra height when the player list is open
+	CollapsedHeight = 146,
+	ListHeight = 130, -- extra height when the player list is open
+	RowHeight = 36,
 	TabSize = 30,
 	TabGap = 8,
-	GradientSpinSpeed = 40, -- degrees per second for the border shimmer
+	GradientSpinSpeed = 40,
 }
 
 local COLORS = {
@@ -37,6 +38,7 @@ local COLORS = {
 	Muted = Color3.fromRGB(150, 146, 185),
 	PanelTop = Color3.fromRGB(28, 24, 48),
 	PanelBottom = Color3.fromRGB(12, 12, 26),
+	ListBg = Color3.fromRGB(16, 15, 32),
 	BorderA = Color3.fromRGB(255, 120, 200),
 	BorderB = Color3.fromRGB(110, 200, 255),
 	Slot = Color3.fromRGB(40, 36, 66),
@@ -95,7 +97,6 @@ gui.DisplayOrder = 1000
 gui.Parent = localPlayer:WaitForChild("PlayerGui")
 
 local shownPosition = UDim2.new(1, -CONFIG.Margin, 0, CONFIG.Margin)
--- Slides right until only the tab is left on screen.
 local hiddenPosition = UDim2.new(1, -CONFIG.Margin + CONFIG.TabGap + CONFIG.PanelWidth, 0, CONFIG.Margin)
 
 local container = Instance.new("Frame")
@@ -107,6 +108,7 @@ container.BackgroundTransparency = 1
 container.Parent = gui
 
 -- Card ---------------------------------------------------------------------------------
+-- Fully opaque + ClipsDescendants so nothing ghosts through while the card resizes.
 
 local panel = Instance.new("CanvasGroup")
 panel.Name = "Panel"
@@ -114,8 +116,9 @@ panel.AnchorPoint = Vector2.new(1, 0)
 panel.Position = UDim2.new(1, 0, 0, 0)
 panel.Size = UDim2.fromOffset(CONFIG.PanelWidth, CONFIG.CollapsedHeight)
 panel.BackgroundColor3 = Color3.new(1, 1, 1)
-panel.BackgroundTransparency = 0.1
+panel.BackgroundTransparency = 0
 panel.BorderSizePixel = 0
+panel.ClipsDescendants = true
 panel.Parent = container
 addCorner(panel, UDim.new(0, 14))
 
@@ -139,7 +142,7 @@ strokeGradient.Color = ColorSequence.new({
 })
 strokeGradient.Parent = stroke
 
--- Header: game icon, game name, live lobby count, list button ----------------------------
+-- Header -------------------------------------------------------------------------------
 
 local icon = Instance.new("ImageLabel")
 icon.Name = "GameIcon"
@@ -191,6 +194,7 @@ listButton.Font = Enum.Font.GothamBold
 listButton.TextSize = 9
 listButton.TextColor3 = COLORS.Text
 listButton.Text = "LIST"
+listButton.AutoButtonColor = false
 listButton.Parent = panel
 addCorner(listButton, UDim.new(1, 0))
 
@@ -274,38 +278,39 @@ for i = 1, barCount do
 	bars[i] = bar
 end
 
--- Numbered player list -----------------------------------------------------------------
+-- Player list (solid background, hidden when closed) -------------------------------------
 
 local list = Instance.new("ScrollingFrame")
 list.Name = "PlayerList"
 list.Position = UDim2.fromOffset(12, CONFIG.CollapsedHeight + 2)
 list.Size = UDim2.new(1, -24, 0, CONFIG.ListHeight - 4)
-list.BackgroundColor3 = Color3.new(0, 0, 0)
-list.BackgroundTransparency = 0.7
+list.BackgroundColor3 = COLORS.ListBg
+list.BackgroundTransparency = 0
 list.BorderSizePixel = 0
 list.ScrollBarThickness = 3
 list.ScrollBarImageColor3 = COLORS.BorderB
 list.CanvasSize = UDim2.new()
 list.AutomaticCanvasSize = Enum.AutomaticSize.Y
 list.ScrollingDirection = Enum.ScrollingDirection.Y
+list.Visible = false
 list.Parent = panel
 addCorner(list, UDim.new(0, 8))
 
 local listLayout = Instance.new("UIListLayout")
 listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-listLayout.Padding = UDim.new(0, 2)
+listLayout.Padding = UDim.new(0, 3)
 listLayout.Parent = list
 
 local listPadding = Instance.new("UIPadding")
 listPadding.PaddingTop = UDim.new(0, 4)
 listPadding.PaddingBottom = UDim.new(0, 4)
 listPadding.PaddingLeft = UDim.new(0, 4)
-listPadding.PaddingRight = UDim.new(0, 4)
+listPadding.PaddingRight = UDim.new(0, 6)
 listPadding.Parent = list
 
 type Row = { frame: Frame, number: TextLabel }
 
-local order: { Player } = {} -- join order as seen by this client
+local order: { Player } = {}
 local rows: { [Player]: Row } = {}
 
 local function updateCount()
@@ -333,32 +338,57 @@ local function addPlayer(player: Player)
 		return
 	end
 
+	local isMe = player == localPlayer
+
 	local frame = Instance.new("Frame")
 	frame.Name = "Row_" .. player.UserId
-	frame.Size = UDim2.new(1, 0, 0, 22)
+	frame.Size = UDim2.new(1, 0, 0, CONFIG.RowHeight)
 	frame.BackgroundColor3 = COLORS.Slot
-	frame.BackgroundTransparency = if player == localPlayer then 0.4 else 0.85
+	frame.BackgroundTransparency = if isMe then 0.3 else 0.7
 	frame.BorderSizePixel = 0
 	frame.Parent = list
-	addCorner(frame, UDim.new(0, 6))
+	addCorner(frame, UDim.new(0, 8))
 
 	local number = newLabel(frame, {
 		Name = "Number",
 		Position = UDim2.fromOffset(6, 0),
-		Size = UDim2.new(0, 22, 1, 0),
+		Size = UDim2.new(0, 18, 1, 0),
 		Text = "00",
 		Font = Enum.Font.GothamBold,
-		TextSize = 11,
+		TextSize = 10,
 		TextColor3 = COLORS.Muted,
 	})
 
+	local face = Instance.new("ImageLabel")
+	face.Name = "Face"
+	face.Position = UDim2.fromOffset(28, 5)
+	face.Size = UDim2.fromOffset(26, 26)
+	face.BackgroundColor3 = COLORS.Slot
+	face.BorderSizePixel = 0
+	face.ScaleType = Enum.ScaleType.Crop
+	face.Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=100&h=100", player.UserId)
+	face.Parent = frame
+	addCorner(face, UDim.new(1, 0))
+
 	newLabel(frame, {
-		Name = "PlayerName",
-		Position = UDim2.fromOffset(32, 0),
-		Size = UDim2.new(1, -38, 1, 0),
+		Name = "DisplayName",
+		Position = UDim2.fromOffset(60, 3),
+		Size = UDim2.new(1, -64, 0, 16),
 		Text = player.DisplayName,
+		Font = Enum.Font.GothamBold,
 		TextSize = 12,
-		TextColor3 = if player == localPlayer then COLORS.BorderA else COLORS.Text,
+		TextColor3 = if isMe then COLORS.BorderA else COLORS.Text,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+
+	newLabel(frame, {
+		Name = "Username",
+		Position = UDim2.fromOffset(60, 18),
+		Size = UDim2.new(1, -64, 0, 14),
+		Text = "@" .. player.Name,
+		Font = Enum.Font.Gotham,
+		TextSize = 10,
+		TextColor3 = COLORS.Muted,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
 
@@ -389,7 +419,7 @@ end
 local addedConnection = Players.PlayerAdded:Connect(addPlayer)
 local removingConnection = Players.PlayerRemoving:Connect(removePlayer)
 
--- Game name from the marketplace (async; falls back to game.Name) ------------------------
+-- Game name from the marketplace ---------------------------------------------------------
 
 task.spawn(function()
 	local ok, info = pcall(function()
@@ -406,21 +436,38 @@ end)
 -- Expand / collapse the player list ------------------------------------------------------
 
 local listOpen = false
+local listToken = 0
+
 listButton.MouseButton1Click:Connect(function()
 	listOpen = not listOpen
+	listToken += 1
+	local token = listToken
 	listButton.Text = if listOpen then "CLOSE" else "LIST"
+
 	local height = CONFIG.CollapsedHeight + (if listOpen then CONFIG.ListHeight + 6 else 0)
-	TweenService:Create(panel, TWEEN_SLIDE, { Size = UDim2.fromOffset(CONFIG.PanelWidth, height) }):Play()
+	local resize = TweenService:Create(panel, TWEEN_SLIDE, { Size = UDim2.fromOffset(CONFIG.PanelWidth, height) })
+
+	if listOpen then
+		list.Visible = true
+	else
+		-- hide the list only after the card has finished shrinking
+		resize.Completed:Once(function()
+			if token == listToken then
+				list.Visible = false
+			end
+		end)
+	end
+	resize:Play()
 end)
 
--- Hide tab (left edge of the card) ----------------------------------------------------------
+-- Hide tab ---------------------------------------------------------------------------------
 
 local tab = Instance.new("TextButton")
 tab.Name = "HideTab"
 tab.Position = UDim2.fromOffset(0, 12)
 tab.Size = UDim2.fromOffset(CONFIG.TabSize, CONFIG.TabSize)
 tab.BackgroundColor3 = COLORS.PanelTop
-tab.BackgroundTransparency = 0.1
+tab.BackgroundTransparency = 0
 tab.BorderSizePixel = 0
 tab.Font = Enum.Font.GothamBold
 tab.TextSize = 16
@@ -507,7 +554,7 @@ end
 local renderConnection = RunService.RenderStepped:Connect(function(dt: number)
 	strokeGradient.Rotation = (os.clock() * CONFIG.GradientSpinSpeed) % 360
 
-	if dt <= 0 or dt ~= dt then -- skip zero and NaN deltas
+	if dt <= 0 or dt ~= dt then
 		return
 	end
 	frameCount += 1
